@@ -11,7 +11,6 @@ public final class Plot {
     public final int minX, minY, minZ, maxX, maxY, maxZ;
     public UUID owner;
     public final Set<UUID> members = new HashSet<>();
-    public final Set<String> unlockedContainers = new HashSet<>();
     public long lastActive;
     public final Map<String, BlockSnapshot> original = new HashMap<>();
 
@@ -52,7 +51,7 @@ public final class Plot {
         return Bukkit.getWorld(world);
     }
 
-    public String key(int x, int y, int z) {
+    String key(int x, int y, int z) {
         return x + "," + y + "," + z;
     }
 }
