@@ -1,7 +1,7 @@
 # CBMall
 
 
-**CBMall** is a Paper plugin for Minecraft **1.21–26.4**
+**CBMall** is a Paper plugin for Minecraft **26.1-26.4**
 
 ## Features
 
@@ -16,8 +16,8 @@
 
 ## Requirements
 
-* **Java 21**
-* **Paper 1.21–26.2**
+* **Java 25**
+* **Paper 26.1-26.4**
 * **Maven**
 
 ## Command Summary
