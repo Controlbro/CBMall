@@ -5,6 +5,5 @@ inactivity:
   return-items: true
 messages:
   prefix: "&6[CBMall] &r"
-  unclaimed-title: "&6Shop available"
-  unclaimed-subtitle: "&fUse &e/mall claim %plot% &fto claim this plot"
+  unclaimed-actionbar: "&6Shop available &8| &fUse &e/mall claim %plot% &fto claim it"
   claimed-subtitle: "&7Owner: &f%owner%"
