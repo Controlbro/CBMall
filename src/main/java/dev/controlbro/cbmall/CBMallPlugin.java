@@ -1,33 +1,42 @@
 package dev.controlbro.cbmall;
 
-import java.time.Duration;
 import java.util.*;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.title.Title;
+import net.kyori.adventure.text.format.TextDecoration;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.*;
-import org.bukkit.NamespacedKey;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.InventoryHolder;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
 public final class CBMallPlugin extends JavaPlugin {
     private static final long TICKS_PER_MINUTE = 20L * 60L;
+    private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
     private PlotManager plots;
+    private ClaimMenu claimMenu;
+    private LwcHook lwc;
     private NamespacedKey wandKey;
     private final Map<UUID, Selection> selections = new HashMap<>();
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
         wandKey = new NamespacedKey(this, "selection_wand");
         plots = new PlotManager(this);
+        claimMenu = new ClaimMenu(this);
         MallCommands commands = new MallCommands(this);
         for (String name : List.of("mall", "malladmin", "mallclaim")) {
             Objects.requireNonNull(getCommand(name)).setExecutor(commands);
             Objects.requireNonNull(getCommand(name)).setTabCompleter(commands);
         }
         getServer().getPluginManager().registerEvents(new MallListener(this), this);
+        getServer().getPluginManager().registerEvents(claimMenu, this);
+        if (getServer().getPluginManager().isPluginEnabled("LWC")) {
+            lwc = LwcHook.register(this);
+            getLogger().info("Hooked into LWC.");
+        } else {
+            getLogger().warning("LWC not found. Chests, doors and other blocks in shops will not be locked.");
+        }
         getServer().getScheduler().runTaskTimer(this, this::drawSelections, 10, 10);
         long interval = Math.max(1, getConfig().getLong("inactivity.check-interval-minutes", 60))
                 * TICKS_PER_MINUTE;
@@ -36,12 +45,23 @@ public final class CBMallPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (lwc != null)
+            lwc.unregister();
         if (plots != null)
             plots.save();
     }
 
     public PlotManager plots() {
         return plots;
+    }
+
+    public ClaimMenu claimMenu() {
+        return claimMenu;
+    }
+
+    public void clearLocks(Plot plot) {
+        if (lwc != null)
+            lwc.clear(plot);
     }
 
     public Map<UUID, Selection> selections() {
@@ -56,84 +76,44 @@ public final class CBMallPlugin extends JavaPlugin {
         return getConfig().getString("messages.prefix", "&6[CBMall] &r");
     }
 
-    public String color(String value) {
-        return ChatColor.translateAlternateColorCodes('&', value);
+    public Component text(String value) {
+        return LEGACY.deserialize(value);
+    }
+
+    public Component itemText(String value) {
+        return text(value).decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE);
+    }
+
+    public void send(CommandSender to, String message) {
+        to.sendMessage(text(prefix() + message));
     }
 
     public void showPlot(Player player, Plot p) {
-        if (p.owner != null) {
+        String message;
+        if (p.owner == null) {
+            message = getConfig()
+                    .getString("messages.unclaimed-actionbar",
+                            "&6Shop available &8| &fUse &e/mall claim %plot% &fto claim it")
+                    .replace("%plot%", String.valueOf(p.id));
+        } else {
             String owner = Optional.ofNullable(Bukkit.getOfflinePlayer(p.owner).getName())
                     .orElse("Unknown");
-            String message = getConfig()
-                                     .getString("messages.claimed-subtitle", "&7Owner: &f%owner%")
-                                     .replace("%owner%", owner);
-            player.sendActionBar(Component.text(color(message)));
-            return;
+            message = getConfig()
+                    .getString("messages.claimed-subtitle", "&7Owner: &f%owner%")
+                    .replace("%owner%", owner);
         }
-
-        String title = getConfig().getString("messages.unclaimed-title", "&6Shop available");
-        String sub = getConfig()
-                             .getString("messages.unclaimed-subtitle",
-                                     "&fUse &e/mall claim %plot% &fto claim this plot")
-                             .replace("%plot%", String.valueOf(p.id));
-        player.showTitle(Title.title(Component.text(color(title)), Component.text(color(sub)),
-                Title.Times.times(
-                        Duration.ofMillis(300), Duration.ofSeconds(3), Duration.ofMillis(500))));
+        player.sendActionBar(text(message));
     }
 
     public void showBorder(Player player, Plot plot) {
         if (plot.getWorld() == null) {
-            player.sendMessage(color(prefix() + "&cPlot world is not loaded."));
+            send(player, "&cPlot world is not loaded.");
             return;
         }
         for (int i = 0; i < 6; i++) {
             getServer().getScheduler().runTaskLater(
                     this, () -> drawPlotBorder(player, plot), i * 10L);
         }
-    }
-
-    public void openRecovery(Player p) {
-        openRecovery(p, 0);
-    }
-
-    public void openRecovery(Player p, int page) {
-        List<ItemStack> items = plots.recovery(p.getUniqueId());
-        if (items.isEmpty()) {
-            p.closeInventory();
-            p.sendMessage(color(prefix() + "&7You have no recovered items."));
-            return;
-        }
-        int totalPages = Math.max(1, (int) Math.ceil(items.size() / (double) RecoveryHolder.ITEMS_PER_PAGE));
-        int safePage = Math.max(0, Math.min(page, totalPages - 1));
-        RecoveryHolder holder = new RecoveryHolder(p.getUniqueId(), safePage);
-        Inventory inv = Bukkit.createInventory(holder, 54,
-                Component.text("Recovered mall items (" + (safePage + 1) + "/" + totalPages + ")"));
-        holder.inventory = inv;
-        items.stream()
-                .skip((long) safePage * RecoveryHolder.ITEMS_PER_PAGE)
-                .limit(RecoveryHolder.ITEMS_PER_PAGE)
-                .map(ItemStack::clone)
-                .forEach(inv::addItem);
-        if (safePage > 0)
-            inv.setItem(RecoveryHolder.PREVIOUS_PAGE_SLOT, pageButton(Material.ARROW, "Previous page"));
-        if (safePage < totalPages - 1)
-            inv.setItem(RecoveryHolder.NEXT_PAGE_SLOT, pageButton(Material.ARROW, "Next page"));
-        p.openInventory(inv);
-    }
-
-    private ItemStack pageButton(Material material, String name) {
-        ItemStack button = new ItemStack(material);
-        var meta = button.getItemMeta();
-        meta.displayName(Component.text(name));
-        button.setItemMeta(meta);
-        return button;
-    }
-
-    public void notifyRecovery(Player p) {
-        if (plots.hasRecovery(p.getUniqueId()))
-            p.sendMessage(color(prefix()
-                    + ("&eYour inactive shop was reset. Use &6/mallclaim &eto retrieve your "
-                            + "items.")));
     }
 
     private void expireInactive() {
@@ -144,7 +124,11 @@ public final class CBMallPlugin extends JavaPlugin {
         for (Plot p : new ArrayList<>(plots.all()))
             if (p.owner != null && p.lastActive > 0 && p.lastActive < cutoff) {
                 getLogger().info("Resetting inactive plot " + p.id);
+                UUID owner = p.owner;
                 plots.reset(p, getConfig().getBoolean("inactivity.return-items", true));
+                Player online = Bukkit.getPlayer(owner);
+                if (online != null)
+                    claimMenu.remind(online);
             }
     }
 
@@ -193,22 +177,5 @@ public final class CBMallPlugin extends JavaPlugin {
 
     private void particle(Player p, double x, double y, double z) {
         p.spawnParticle(Particle.END_ROD, x, y, z, 1, 0, 0, 0, 0);
-    }
-
-    public static final class RecoveryHolder implements InventoryHolder {
-        static final int ITEMS_PER_PAGE = 45;
-        static final int PREVIOUS_PAGE_SLOT = 45;
-        static final int NEXT_PAGE_SLOT = 53;
-        final UUID owner;
-        final int page;
-        Inventory inventory;
-        RecoveryHolder(UUID owner, int page) {
-            this.owner = owner;
-            this.page = page;
-        }
-        @Override
-        public Inventory getInventory() {
-            return inventory;
-        }
     }
 }
