@@ -1,9 +1,7 @@
 package dev.controlbro.cbmall;
 
 import java.util.*;
-import net.kyori.adventure.text.Component;
 import org.bukkit.*;
-import org.bukkit.block.Block;
 import org.bukkit.command.*;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -17,7 +15,7 @@ public final class MallCommands implements CommandExecutor, TabCompleter {
     }
 
     private void msg(CommandSender s, String text) {
-        s.sendMessage(plugin.color(plugin.prefix() + text));
+        plugin.send(s, text);
     }
 
     @Override
@@ -28,7 +26,11 @@ public final class MallCommands implements CommandExecutor, TabCompleter {
                 return true;
             }
             if (args.length > 1) {
-                msg(p, "&cUsage: /mallclaim [page]");
+                msg(p, "&cUsage: /mallclaim [page|all]");
+                return true;
+            }
+            if (args.length == 1 && args[0].equalsIgnoreCase("all")) {
+                plugin.claimMenu().claimAll(p);
                 return true;
             }
             int page = 1;
@@ -36,11 +38,11 @@ public final class MallCommands implements CommandExecutor, TabCompleter {
                 try {
                     page = Math.max(1, Integer.parseInt(args[0]));
                 } catch (NumberFormatException e) {
-                    msg(p, "&cUsage: /mallclaim [page]");
+                    msg(p, "&cUsage: /mallclaim [page|all]");
                     return true;
                 }
             }
-            plugin.openRecovery(p, page - 1);
+            plugin.claimMenu().open(p, page - 1);
             return true;
         }
         if (command.getName().equalsIgnoreCase("malladmin"))
@@ -52,8 +54,7 @@ public final class MallCommands implements CommandExecutor, TabCompleter {
         if (args.length == 0) {
             msg(p,
                     "&e/mall claim <plotid>&7, &e/mall addmember <player>&7, &e/mall removemember "
-                            + "<player>&7, &e/mall members&7, &e/mall viewborder&7, &e/mall unlock&7, "
-                            + "&e/mall lock");
+                            + "<player>&7, &e/mall members&7, &e/mall viewborder");
             return true;
         }
         Plot own = plugin.plots().ownedBy(p.getUniqueId());
@@ -124,46 +125,6 @@ public final class MallCommands implements CommandExecutor, TabCompleter {
                                 .orElse("none");
                 msg(p, "&7Trusted members: &f" + names);
             }
-            case "unlock" -> {
-                if (own == null) {
-                    msg(p, "&cYou do not own a plot.");
-                    break;
-                }
-                Block target = p.getTargetBlockExact(5);
-                if (target == null || !own.contains(target.getLocation())
-                        || !AccessTarget.isUnlockable(target)) {
-                    msg(p, "&cLook at a container, door, trapdoor, or fence gate in your plot.");
-                    break;
-                }
-                Set<String> keys = AccessTarget.keys(own, target);
-                if (keys.stream().allMatch(own.unlockedContainers::contains)) {
-                    msg(p, "&eThat target is already unlocked.");
-                    break;
-                }
-                own.unlockedContainers.addAll(keys);
-                plugin.plots().save();
-                msg(p, "&aUnlocked this target for everyone.");
-            }
-            case "lock" -> {
-                if (own == null) {
-                    msg(p, "&cYou do not own a plot.");
-                    break;
-                }
-                Block target = p.getTargetBlockExact(5);
-                if (target == null || !own.contains(target.getLocation())
-                        || !AccessTarget.isUnlockable(target)) {
-                    msg(p, "&cLook at a container, door, trapdoor, or fence gate in your plot.");
-                    break;
-                }
-                Set<String> keys = AccessTarget.keys(own, target);
-                if (keys.stream().noneMatch(own.unlockedContainers::contains)) {
-                    msg(p, "&eThat target is already locked.");
-                    break;
-                }
-                own.unlockedContainers.removeAll(keys);
-                plugin.plots().save();
-                msg(p, "&aLocked this target.");
-            }
             default -> msg(p, "&cUnknown subcommand. Use /mall for help.");
         }
         return true;
@@ -188,7 +149,7 @@ public final class MallCommands implements CommandExecutor, TabCompleter {
                 }
                 ItemStack wand = new ItemStack(Material.GOLDEN_AXE);
                 ItemMeta meta = wand.getItemMeta();
-                meta.displayName(Component.text("CBMall Selection Wand"));
+                meta.displayName(plugin.itemText("&6CBMall Selection Wand"));
                 meta.getPersistentDataContainer().set(
                         plugin.wandKey(), PersistentDataType.BYTE, (byte) 1);
                 wand.setItemMeta(meta);
@@ -287,13 +248,11 @@ public final class MallCommands implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender s, Command c, String a, String[] args) {
         if (c.getName().equalsIgnoreCase("mallclaim"))
-            return List.of();
+            return args.length == 1 ? List.of("all") : List.of();
         if (args.length == 1)
             return c.getName().equalsIgnoreCase("malladmin")
                     ? List.of("wand", "createshop", "resetshop", "removeplot", "assign", "unassign")
-                    : List.of(
-                            "claim", "addmember", "removemember", "members", "viewborder", "unlock",
-                            "lock");
+                    : List.of("claim", "addmember", "removemember", "members", "viewborder");
         if (args.length == 2
                 && (args[0].equalsIgnoreCase("claim") || args[0].equalsIgnoreCase("resetshop")
                         || args[0].equalsIgnoreCase("removeplot")
