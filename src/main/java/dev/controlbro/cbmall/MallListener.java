@@ -3,8 +3,6 @@ package dev.controlbro.cbmall;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.block.Block;
-import org.bukkit.block.Lectern;
-import org.bukkit.block.Sign;
 import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -13,7 +11,6 @@ import org.bukkit.event.block.*;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
-import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
@@ -36,7 +33,7 @@ public final class MallListener implements Listener {
     }
 
     private void deniedMessage(Player p) {
-        p.sendMessage(plugin.color(plugin.prefix() + "&cThis shop is protected."));
+        plugin.send(p, "&cThis shop is protected.");
     }
 
     private boolean wand(Player p) {
@@ -61,9 +58,9 @@ public final class MallListener implements Listener {
             s.first = e.getClickedBlock().getLocation();
         else
             s.second = e.getClickedBlock().getLocation();
-        e.getPlayer().sendMessage(plugin.color(plugin.prefix() + "&aSet point "
+        plugin.send(e.getPlayer(), "&aSet point "
                 + (e.getAction() == Action.LEFT_CLICK_BLOCK ? "1" : "2") + " to &e"
-                + format(e.getClickedBlock().getLocation())));
+                + format(e.getClickedBlock().getLocation()));
     }
 
     private String format(Location l) {
@@ -75,12 +72,6 @@ public final class MallListener implements Listener {
         if (denied(e.getPlayer(), e.getBlock().getLocation())) {
             e.setCancelled(true);
             deniedMessage(e.getPlayer());
-            return;
-        }
-        Plot plot = plugin.plots().at(e.getBlock().getLocation());
-        if (plot != null
-                && plot.unlockedContainers.removeAll(AccessTarget.keys(plot, e.getBlock()))) {
-            plugin.plots().save();
         }
     }
 
@@ -110,34 +101,6 @@ public final class MallListener implements Listener {
     @EventHandler(ignoreCancelled = true)
     public void bucketFill(PlayerBucketFillEvent e) {
         if (denied(e.getPlayer(), e.getBlock().getLocation()))
-            e.setCancelled(true);
-    }
-
-    @EventHandler(ignoreCancelled = true)
-    public void interact(PlayerInteractEvent e) {
-        if (e.getClickedBlock() == null || e.getAction() != Action.RIGHT_CLICK_BLOCK)
-            return;
-        Plot plot = plugin.plots().at(e.getClickedBlock().getLocation());
-        if (plot == null || plot.mayBuild(e.getPlayer().getUniqueId(), admin(e.getPlayer())))
-            return;
-        if (AccessTarget.isUnlocked(plot, e.getClickedBlock()))
-            return;
-        if (e.getClickedBlock().getState() instanceof Sign
-                || e.getClickedBlock().getState() instanceof Lectern)
-            return;
-        e.setCancelled(true);
-        deniedMessage(e.getPlayer());
-    }
-
-    @EventHandler(ignoreCancelled = true)
-    public void entityInteract(PlayerInteractEntityEvent e) {
-        if (denied(e.getPlayer(), e.getRightClicked().getLocation()))
-            e.setCancelled(true);
-    }
-
-    @EventHandler(ignoreCancelled = true)
-    public void armor(PlayerArmorStandManipulateEvent e) {
-        if (denied(e.getPlayer(), e.getRightClicked().getLocation()))
             e.setCancelled(true);
     }
 
@@ -271,7 +234,11 @@ public final class MallListener implements Listener {
 
     @EventHandler
     public void join(PlayerJoinEvent e) {
-        plugin.notifyRecovery(e.getPlayer());
+        Player player = e.getPlayer();
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+            if (player.isOnline())
+                plugin.claimMenu().remind(player);
+        }, 60L);
         Plot own = plugin.plots().ownedBy(e.getPlayer().getUniqueId());
         if (own != null) {
             own.lastActive = System.currentTimeMillis();
@@ -282,45 +249,5 @@ public final class MallListener implements Listener {
     @EventHandler
     public void quit(PlayerQuitEvent e) {
         currentPlot.remove(e.getPlayer().getUniqueId());
-    }
-
-    @EventHandler(ignoreCancelled = true)
-    public void recoveryClick(InventoryClickEvent e) {
-        if (!(e.getInventory().getHolder() instanceof CBMallPlugin.RecoveryHolder holder))
-            return;
-        e.setCancelled(true);
-        if (!(e.getWhoClicked() instanceof Player player)
-                || !holder.owner.equals(player.getUniqueId()) || e.getCurrentItem() == null)
-            return;
-        if (e.getRawSlot() == CBMallPlugin.RecoveryHolder.PREVIOUS_PAGE_SLOT && holder.page > 0) {
-            plugin.openRecovery(player, holder.page - 1);
-            return;
-        }
-        if (e.getRawSlot() == CBMallPlugin.RecoveryHolder.NEXT_PAGE_SLOT) {
-            plugin.openRecovery(player, holder.page + 1);
-            return;
-        }
-        if (e.getRawSlot() >= CBMallPlugin.RecoveryHolder.ITEMS_PER_PAGE)
-            return;
-        ItemStack clicked = e.getCurrentItem().clone();
-        Map<Integer, ItemStack> leftover = player.getInventory().addItem(clicked);
-        int given = clicked.getAmount()
-                - leftover.values().stream().mapToInt(ItemStack::getAmount).sum();
-        if (given <= 0)
-            return;
-        List<ItemStack> stored = plugin.plots().recovery(player.getUniqueId());
-        int remaining = given;
-        for (Iterator<ItemStack> it = stored.iterator(); it.hasNext() && remaining > 0;) {
-            ItemStack item = it.next();
-            if (!item.isSimilar(clicked))
-                continue;
-            int take = Math.min(remaining, item.getAmount());
-            item.setAmount(item.getAmount() - take);
-            remaining -= take;
-            if (item.getAmount() == 0)
-                it.remove();
-        }
-        plugin.plots().save();
-        plugin.openRecovery(player, holder.page);
     }
 }
