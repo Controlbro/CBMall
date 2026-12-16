@@ -44,8 +44,31 @@ public final class PlotManager {
         return recovery.computeIfAbsent(player, ignored -> new ArrayList<>());
     }
 
-    public boolean hasRecovery(UUID player) {
-        return !recovery(player).isEmpty();
+    private static void stack(List<ItemStack> items) {
+        List<ItemStack> merged = new ArrayList<>();
+        for (ItemStack item : items) {
+            if (item == null || item.getType().isAir() || item.getAmount() <= 0)
+                continue;
+            int amount = item.getAmount();
+            for (ItemStack existing : merged) {
+                if (amount == 0)
+                    break;
+                if (!existing.isSimilar(item))
+                    continue;
+                int add = Math.min(amount, existing.getMaxStackSize() - existing.getAmount());
+                if (add <= 0)
+                    continue;
+                existing.setAmount(existing.getAmount() + add);
+                amount -= add;
+            }
+            if (amount > 0) {
+                ItemStack rest = item.clone();
+                rest.setAmount(amount);
+                merged.add(rest);
+            }
+        }
+        items.clear();
+        items.addAll(merged);
     }
 
     public Plot create(Location a, Location b) {
@@ -89,9 +112,10 @@ public final class PlotManager {
     }
 
     public void assign(Plot p, UUID owner) {
+        if (!owner.equals(p.owner))
+            plugin.clearLocks(p);
         p.owner = owner;
         p.members.clear();
-        p.unlockedContainers.clear();
         p.lastActive = System.currentTimeMillis();
         save();
     }
@@ -132,16 +156,15 @@ public final class PlotManager {
                         state.update(true, false);
                     }
                 }
+        stack(returned);
+        plugin.clearLocks(p);
         p.owner = null;
         p.members.clear();
-        p.unlockedContainers.clear();
         p.lastActive = 0;
         save();
     }
 
     private List<ItemStack> inventoryDifference(InventoryHolder holder, List<ItemStack> originals) {
-        // Only return items added by the tenant. Returning the original contents too would let a
-        // player duplicate items that are restored to the shop a few lines above.
         List<ItemStack> result = new ArrayList<>();
         for (ItemStack item : holder.getInventory().getContents())
             if (item != null)
@@ -171,7 +194,6 @@ public final class PlotManager {
             y.set(base + ".bounds", List.of(p.minX, p.minY, p.minZ, p.maxX, p.maxY, p.maxZ));
             y.set(base + ".owner", p.owner == null ? null : p.owner.toString());
             y.set(base + ".members", p.members.stream().map(UUID::toString).toList());
-            y.set(base + ".unlocked-containers", new ArrayList<>(p.unlockedContainers));
             y.set(base + ".last-active", p.lastActive);
             for (var e : p.original.entrySet()) {
                 String s = base + ".original." + e.getKey();
@@ -180,7 +202,10 @@ public final class PlotManager {
                 y.set(s + ".inventory", e.getValue().inventory());
             }
         }
-        recovery.forEach((uuid, items) -> y.set("recovery." + uuid, items));
+        recovery.forEach((uuid, items) -> {
+            if (!items.isEmpty())
+                y.set("recovery." + uuid, items);
+        });
         try {
             y.save(file);
         } catch (IOException e) {
@@ -204,7 +229,6 @@ public final class PlotManager {
                 if (owner != null)
                     p.owner = UUID.fromString(owner);
                 for (String u : y.getStringList(b + ".members")) p.members.add(UUID.fromString(u));
-                p.unlockedContainers.addAll(y.getStringList(b + ".unlocked-containers"));
                 p.lastActive = y.getLong(b + ".last-active");
                 ConfigurationSection o = y.getConfigurationSection(b + ".original");
                 if (o != null)
@@ -227,6 +251,7 @@ public final class PlotManager {
                 for (Object value : y.getList("recovery." + key, List.of()))
                     if (value instanceof ItemStack item)
                         items.add(item);
+                stack(items);
                 recovery.put(UUID.fromString(key), items);
             }
     }
